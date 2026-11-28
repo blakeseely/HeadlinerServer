@@ -24,7 +24,11 @@ The JSON response carries:
 
   * events[] (the backbone, one per show): {id, start (YYYY-MM-DD), title,
     doors, displayTime (the show time), sortkey, url:" #tw-event-dialog-<id>"}
-    — the url is a dialog fragment, NOT a page; the event page is /calendar.
+    — the url is a dialog fragment, NOT a page. The per-show event page is
+    the popup's ticketweb.com /event/<slug>/<id> link (urllib+full headers
+    reads it: title carries the bill, JSON carries "startDate") — used as
+    event_page (restores the per-show deep links the pre-AJAX source had;
+    /calendar fallback only when a show has no buy link).
   * popupdata (the enrichment): one <div class="tw-cal-event-popup"
     id="tw-event-dialog-<id>"> per event, matched to events[] by id:
       tw-name               -> the billed title (a "Name at/with Support"
@@ -307,7 +311,10 @@ def parse(data):
             "show_time": _display_time(ev.get("displayTime")),
             "ticket_link": en.get("ticket_link"),
             "ticket_status": en.get("ticket_status"),
-            "event_page": CALENDAR,
+            # Per-show deep link (audit P1-1, 2026-11-28): the popup's
+            # ticketweb event URL is the only per-show page that survives
+            # the bot wall; /calendar only as fallback for no-buy rows.
+            "event_page": en.get("ticket_link") or CALENDAR,
             "description": en.get("description"),
             "price": en.get("price"),
             "presenters": en.get("presenters"),

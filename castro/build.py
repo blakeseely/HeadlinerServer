@@ -105,7 +105,12 @@ def classify(title, desc, bio, topline, bottomline):
     # Film promoter credit in the topline — a strong venue signal that fires
     # BEFORE the music fallback (the detail-page desc/bio is often only the
     # generic stub for these rows).
-    if FILM_PROMO_RE.search(tl):
+    if FILM_PROMO_RE.search(tl) and not re.search(r"\b(tour|festival)\b", tl, re.I):
+        # A promoter line presenting a TOUR or FESTIVAL is a music booking
+        # (Caroline Rose 2027-02-27: 'Another Planet & Noise Pop Festival
+        # present Uncle Carol's World of Fun Tour' — a MUSIC row the bare
+        # 'another planet' promoter hit over-dropped, audit 2026-11-28).
+        # Films are never billed as tours/festivals.
         return "film", False
     if COMEDY_RE.search(t) or COMEDY_RE.search(tl):
         return "comedy", False
