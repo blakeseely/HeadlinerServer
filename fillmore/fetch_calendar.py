@@ -17,9 +17,16 @@ array under "data":, with per event:
   * venue
 
 Output: cache/calendar.json — one record per event.
-(Plain GET with a browser user-agent works; no bot wall on this site.)
+Fetch chain (since 2026-11-30): plain GET first; if the response is the
+Vercel Security Checkpoint (HTTP 429/403 + checkpoint title, walled since
+2026-11-26), fall back to fetch_browser(): launch the Chrome-for-Testing
+binary that ships with Hermes headless on a debug port, let its JS engine
+solve the checkpoint (~5-15 s — a real Chromium passes it; curl/urllib and
+plain system-Chrome headless do NOT), then pull the DOM over a stdlib-only
+CDP WebSocket. Checkpoint clearance is per-browser (no cookie/IP to replay).
 """
-import os, re, json, html, urllib.request
+import os, re, json, html, socket, subprocess, sys, tempfile, time
+import urllib.request, urllib.error
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(ROOT, "cache", "calendar.json")
@@ -27,12 +34,188 @@ UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 " \
      "(KHTML, like Gecko) Chrome/125.0 Safari/537.36"
 URL = "https://www.thefillmore.com/shows"
 
+CHROME_CANDIDATES = [
+    os.path.expanduser("~/.hermes/tools") + "/chromium-1248/chrome-mac-arm64/"
+    "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Chromium.app/Contents/MacOS/Chromium",
+]
+
+
+def is_checkpoint(body):
+    head = body[:4000]
+    return ("Vercel Security Checkpoint" in head
+            or "This page is having a slideshow" in head)
+
 
 def fetch(url=URL):
+    """Plain GET; raises VercelWalled when the checkpoint answers."""
     req = urllib.request.Request(url, headers={"User-Agent": UA,
                                                "Accept-Language": "en-US,en;q=0.9"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return r.read().decode("utf-8", "replace")
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            body = r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        body = e.read().decode("utf-8", "replace") if e.fp else ""
+        if is_checkpoint(body):
+            raise VercelWalled(f"HTTP {e.code} checkpoint")
+        raise
+    if is_checkpoint(body):
+        raise VercelWalled("checkpoint served with HTTP 200")
+    return body
+
+
+class VercelWalled(RuntimeError):
+    pass
+
+
+# --- minimal stdlib CDP client (handshake + single text frames) ---------------
+def _ws_connect(ws_url):
+    m = re.match(r"ws://([^:/]+):(\d+)(/\S*)", ws_url)
+    if not m:
+        raise RuntimeError(f"unparsable ws url: {ws_url}")
+    host, port, path = m.group(1), int(m.group(2)), m.group(3)
+    s = socket.create_connection((host, port), timeout=30)
+    key = "AAAA" + "a1" * 11  # any 24-char base64 key
+    s.sendall(("GET %s HTTP/1.1\r\nHost: %s:%d\r\nUpgrade: websocket\r\n"
+               "Connection: Upgrade\r\nSec-WebSocket-Key: %s\r\n"
+               "Sec-WebSocket-Version: 13\r\n\r\n" % (path, host, port, key)).encode())
+    buf = b""
+    while b"\r\n\r\n" not in buf:
+        d = s.recv(4096)
+        if not d:
+            raise RuntimeError("WS handshake failed")
+        buf += d
+    return s
+
+
+def _ws_send(s, msg):
+    payload = msg.encode("utf-8")
+    hdr = bytearray([0x81])  # FIN + text
+    n = len(payload)
+    if n < 126:
+        hdr.append(0x80 | n)
+    elif n < 65536:
+        hdr.append(0x80 | 126); hdr += n.to_bytes(2, "big")
+    else:
+        hdr.append(0x80 | 127); hdr += n.to_bytes(8, "big")
+    mask = b"\x37\xfa\x21\x3d"
+    hdr += mask
+    masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+    s.sendall(bytes(hdr) + masked)
+
+
+def _ws_recv(s):
+    def rd(n):
+        b = b""
+        while len(b) < n:
+            d = s.recv(n - len(b))
+            if not d:
+                raise RuntimeError("WS closed")
+            b += d
+        return b
+    fin = False
+    out = b""
+    while not fin:
+        b0, b1 = rd(2)
+        fin = bool(b0 & 0x80)
+        op = b0 & 0x0F
+        n = b1 & 0x7F
+        if n == 126:
+            n = int.from_bytes(rd(2), "big")
+        elif n == 127:
+            n = int.from_bytes(rd(8), "big")
+        if op == 0x8:  # close
+            raise RuntimeError("WS close frame")
+        out += rd(n)
+    return out.decode("utf-8", "replace")
+
+
+def _cdp_eval(s, mid, expr):
+    _ws_send(s, json.dumps({"id": mid, "method": "Runtime.evaluate",
+                            "params": {"expression": expr,
+                                       "returnByValue": True}}))
+    while True:
+        msg = json.loads(_ws_recv(s))
+        if msg.get("id") == mid:
+            if "error" in msg:
+                raise RuntimeError(f"CDP error: {msg['error']}")
+            return msg["result"]["result"].get("value")
+
+
+def fetch_browser(url=URL, budget_s=90):
+    """Headless Chrome-for-Testing solves the checkpoint's JS; grab the DOM."""
+    exe = next((c for c in CHROME_CANDIDATES if os.path.exists(c)), None)
+    if not exe:
+        raise VercelWalled("no Chromium-family binary for the browser fallback")
+    import http.client
+    with tempfile.TemporaryDirectory(prefix="fm_cdp_") as udd:
+        srv = socket.socket(); srv.bind(("127.0.0.1", 0)); port = srv.getsockname()[1]; srv.close()
+        proc = subprocess.Popen(
+            [exe, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run",
+             f"--remote-debugging-port={port}", f"--user-data-dir={udd}",
+             "--disable-blink-features=AutomationControlled", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            def http_json(path, method="GET"):
+                c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+                c.request(method, path)
+                r = c.getresponse()
+                data = r.read().decode()
+                c.close()
+                return json.loads(data) if data else None
+
+            targets = None
+            for _ in range(30):
+                try:
+                    http_json("/json/version")
+                    # Chrome >= 111 requires PUT on /json/new
+                    try:
+                        targets = http_json("/json/new?" + url, "PUT")
+                    except Exception:
+                        targets = http_json("/json/new?" + url)
+                    break
+                except Exception:
+                    time.sleep(1)
+            if targets is None:
+                raise VercelWalled("CDP endpoint never came up")
+            ws = None
+            deadline = time.time() + budget_s
+            while time.time() < deadline:
+                try:
+                    pages = http_json("/json/list") or []
+                    tgt = next((t for t in pages
+                                if t.get("type") == "page" and url.split("/")[2] in (t.get("url") or "")), None)
+                    if tgt and "Checkpoint" not in (tgt.get("title") or "") \
+                            and (tgt.get("title") or "").strip() \
+                            and tgt.get("webSocketDebuggerUrl"):
+                        ws = tgt["webSocketDebuggerUrl"]
+                        break
+                except Exception:
+                    pass
+                time.sleep(2)
+            if not ws:
+                raise VercelWalled("checkpoint did not clear within budget")
+            # one retry grace: title can flip a beat after /json/list
+            s = _ws_connect(ws)
+            html_src = ""
+            for _ in range(3):
+                html_src = _cdp_eval(s, 1, "document.documentElement.outerHTML") or ""
+                if html_src and not is_checkpoint(html_src) and len(html_src) > 20000:
+                    break
+                time.sleep(4)
+            s.close()
+            if not html_src or is_checkpoint(html_src):
+                raise VercelWalled("DOM still served the checkpoint after clearing")
+            return html_src
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except Exception:
+                proc.kill()
+
+
 
 
 def rsc_payload(src):
@@ -121,7 +304,11 @@ def norm_event(e):
 
 
 def main():
-    src = fetch()
+    try:
+        src = fetch()
+    except VercelWalled as w:
+        print(f"plain GET walled ({w}); falling back to headless-browser fetch…")
+        src = fetch_browser()
     payload = rsc_payload(src)
     events = [norm_event(e) for e in extract_events(payload)]
     # dedup on tm_id + date, keep order, sort by date
