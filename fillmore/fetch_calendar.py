@@ -34,9 +34,9 @@ UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 " \
      "(KHTML, like Gecko) Chrome/125.0 Safari/537.36"
 URL = "https://www.thefillmore.com/shows"
 
-CHROME_CANDIDATES = [
-    os.path.expanduser("~/.hermes/tools") + "/chromium-1248/chrome-mac-arm64/"
-    "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+CHROME_CANDIDATES = sorted(__import__("glob").glob(
+    os.path.expanduser("~/.hermes/tools") + "/chromium-*/chrome-mac-arm64/"
+    "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing")) + [
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     "/Applications/Chromium.app/Contents/MacOS/Chromium",
 ]
