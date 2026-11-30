@@ -34,12 +34,21 @@ UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 " \
      "(KHTML, like Gecko) Chrome/125.0 Safari/537.36"
 URL = "https://www.thefillmore.com/shows"
 
-CHROME_CANDIDATES = sorted(__import__("glob").glob(
-    os.path.expanduser("~/.hermes/tools") + "/chromium-*/chrome-mac-arm64/"
-    "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing")) + [
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    "/Applications/Chromium.app/Contents/MacOS/Chromium",
-]
+def _chrome_candidates():
+    import glob as _glob
+    def _ver(p):
+        m = re.search(r"chromium-(\d+)", p)
+        return int(m.group(1)) if m else 0
+    found = sorted(_glob.glob(
+        os.path.expanduser("~/.hermes/tools") + "/chromium-*/chrome-mac-arm64/"
+        "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"),
+        key=_ver, reverse=True)  # newest Hermes Chromium first: older chromium-*
+    return found + [                            # builds never bind the debug port
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/Applications/Chromium.app/Contents/MacOS/Chromium",
+    ]
+
+CHROME_CANDIDATES = _chrome_candidates()
 
 
 def is_checkpoint(body):
