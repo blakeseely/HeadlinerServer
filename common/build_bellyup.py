@@ -62,11 +62,22 @@ def _pt(start):
     return iso, f"{h12}:{mi:02d} {ampm}"
 
 
+def _time_from_start(start):
+    """'2027-02-07 19:30:00' -> '7:30 pm'. Dec-2026 markup drift moved the
+    show time out of displayTime (now venue-only) into the start datetime."""
+    m = re.search(r"[T ](\d{1,2}):(\d{2})", start or "")
+    if not m:
+        return None
+    h, mi = int(m.group(1)), int(m.group(2))
+    return f"{h % 12 or 12}:{mi:02d} {'am' if h < 12 else 'pm'}"
+
+
 def _show_time(display_time):
     """'Show: 7:30PM' -> '7:30 pm' (None when the cell is empty)."""
     if not display_time:
         return None
-    m = re.search(r"(\d{1,2}):(\d{2})\s*(AM|PM)?", display_time, re.I)
+    m = re.search(r"(\d{1,2}):(\d{2})\s*(AM|PM)?",
+                  re.sub(r"venue:.*", "", display_time, flags=re.I), re.I)
     if not m:
         return None
     h, mi = int(m.group(1)), int(m.group(2))
@@ -155,7 +166,7 @@ def build_show(e, lookup):
         show_title=parsed["tour"],
         presenters=parsed["presenters"],
         date=date,
-        show_time=_show_time(e.get("display_time")),
+        show_time=_show_time(e.get("display_time")) or _time_from_start(e.get("start")),
         doors=e.get("doors") or None,
         ticket_link=e.get("ticket_link"),
         ticket_status=bellyup_sale(e.get("ticket_class")),

@@ -102,13 +102,22 @@ def extract_events(h):
     for e in evs:
         if not isinstance(e, dict) or not e.get("id") or not e.get("start"):
             continue
+        venue = _clean(e.get("venue") or "")
+        disp = _clean(e.get("displayTime") or "")
+        # Dec-2026 markup drift: TicketWeb dropped the per-event `venue`
+        # field; the venue name now rides in displayTime as
+        # "venue: Belly Up". Recover it so is_mine() keeps working.
+        if not venue and disp:
+            m = re.match(r"venue:\s*(.+)", disp, re.I)
+            if m:
+                venue = m.group(1).strip() or None
         recs.append({
             "id": str(e.get("id")),
             "start": str(e.get("start") or ""),
             "title": _clean(e.get("title") or ""),
-            "venue": _clean(e.get("venue") or ""),
+            "venue": venue,
             "doors": _clean(e.get("doors") or ""),
-            "display_time": _clean(e.get("displayTime") or ""),
+            "display_time": disp,
         })
     return recs
 
