@@ -45,19 +45,21 @@ HEADER_CLS = ("tw-prefix", "event-title", "tw-attractions", "tw-date-time",
 
 
 def fetch(url, tries=3):
+    # NOTE: the raise must live OUTSIDE the retry loop — an old version had it
+    # inside, so the first transient error aborted the "3 retries" immediately.
+    # A burst of 429/timeouts during the nightly 97-detail-page walk then
+    # silently dropped ~20 shows from vfinal.json (audit 2026-12-05/06).
     last = None
-    for _ in range(tries):
+    for i in range(tries):
         try:
             req = urllib.request.Request(url, headers={
                 "User-Agent": UA, "Accept-Language": "en-US,en;q=0.9"})
             with urllib.request.urlopen(req, timeout=30) as r:
                 return r.read().decode("utf-8", "replace")
-        except Exception as e:  # transient; retry
+        except Exception as e:  # transient; retry with backoff
             last = e
-            time.sleep(2.0)
-        if last is not None:
-            raise last
-        raise RuntimeError(f"fetch failed: {url}")
+            time.sleep(2.0 * (i + 1))
+    raise last if last is not None else RuntimeError(f"fetch failed: {url}")
 
 
 def clean(s):
@@ -289,15 +291,59 @@ def main():
             out.append(rec)
             print("  [%2d] %s  %s" % (i + 1, rec.get("date_raw"), rec.get("name")))
         except Exception as ex:
-            fails.append((e.get("name"), repr(ex)))
+            fails.append((e, ex))
             print("  [%2d] !! %s  (%s)" % (i + 1, e.get("name"), ex))
         time.sleep(0.3)
+
+    # Second pass: a failed detail fetch is usually transient (rate-limit burst
+    # over the sequential walk). Wait it out, then retry once, slowly.
+    if fails:
+        print("retry pass over %d failed shows in 15s..." % len(fails))
+        time.sleep(15)
+        still = []
+        for e, _ in fails:
+            try:
+                rec = parse_detail(fetch(e["href"]), e)
+                out.append(rec)
+                print("  RETRY-OK %s  %s" % (rec.get("date_raw"), rec.get("name")))
+            except Exception as ex:
+                still.append((e, ex))
+            time.sleep(1.0)
+        fails = still
+
+    # Last-resort fallback: keep yesterday's known-good record for any href
+    # still unfetchable. An up-to-yesterday's-words row beats a MISSING show;
+    # the nightly rebuild replaces it the moment the site answers again.
+    if fails:
+        prev_path = os.path.join(ROOT, "cache", "vfinal.json.prev")
+        prev_by_href = {}
+        if os.path.exists(prev_path):
+            try:
+                for r in json.load(open(prev_path)):
+                    if r.get("href"):
+                        prev_by_href[r["href"]] = r
+            except Exception:
+                pass
+        carried = 0
+        still = []
+        for e, ex in fails:
+            r = prev_by_href.get(e["href"])
+            if r:
+                out.append(r)
+                carried += 1
+                print("  CARRIED-FORWARD %s  %s (%s)"
+                      % (r.get("date_raw"), r.get("name"), ex))
+            else:
+                still.append((e, ex))
+        if carried:
+            print("carried %d record(s) from previous capture" % carried)
+        fails = still
 
     json.dump(out, open(os.path.join(ROOT, "cache", "vfinal.json"), "w"),
               indent=1, ensure_ascii=False)
     print("saved %d events -> vfinal.json" % len(out))
     if fails:
-        print("FAILED (%d): %s" % (len(fails), [f[0] for f in fails]))
+        print("FAILED (%d): %s" % (len(fails), [e.get("name") for e, _ in fails]))
 
 
 if __name__ == "__main__":

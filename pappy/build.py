@@ -110,7 +110,12 @@ def split_title_parts(title):
             merged = []
             for s in pieces:
                 if merged and re.match(r"^(?:and|the)\b", s, re.I) \
-                        and not re.match(r"^(?:the\b|and\b)\s+[A-Z]", s):
+                        and not re.match(r"^(?:the\b|and\b)\s+[A-Z]", s, re.I):
+                    # lowercase continuation inside a name ('and the tax
+                    # evaders'). NOTE the re.I on the EXCLUSION too: without
+                    # it, a capitalized standalone act ('The Sibleys') failed
+                    # the exclusion and got glued into the previous act
+                    # ('Karma Dealers The Sibleys', audit 2026-12-06 LOW).
                     merged[-1] = f"{merged[-1]} {s}"
                 else:
                     merged.append(s)
@@ -214,8 +219,28 @@ def derive_bill(r, lookup):
         card_sup = support
     support_names = split_support_clause(card_sup)
 
+    # A card's STRUCTURED support outranks the title grammar: on comma bills
+    # the raw title repeats the support acts, so the grammar above turns them
+    # into co-headliners. Demote them back to support (the venue's own split
+    # wins) instead of letting the headset dedupe below silently DELETE them
+    # (audit 2026-12-06 LOW: 'Stone Levitation' dropped from support).
+    # Matching is containment-aware: head 'Michael Wilbur' (parens stripped
+    # from the title) names the same act as support 'Michael Wilbur (of Moon
+    # Hooch)'. Structured cards (headliner present) keep the old rule: an act
+    # billed in BOTH fields counts as the headliner.
+    if use_grammar and support_names:
+        def _same_act(h, s):
+            h, s = h.lower(), s.lower()
+            return h == s or (len(h) >= 3 and (h in s or s in h))
+        demoted = [h for h in heads if any(_same_act(h, s) for s in support_names)]
+        if demoted and len(heads) > len(demoted):
+            heads = [h for h in heads if not any(_same_act(h, s) for s in support_names)]
+
     # dedupe support against the headliner(s) — case-insensitive (an act the
-    # card listed in BOTH headliners and support counts as the headliner)
+    # card listed in BOTH headliners and support counts as the headliner).
+    # EXACT match only: 'Trever M. Keith & Lilly Hiatt' as head plus
+    # 'Lilly Hiatt' as support is the venue's own co-bill split — keep both
+    # (support gets its own artist entry).
     headset = {h.lower() for h in heads}
     support_names = [n for n in support_names if n.lower() not in headset]
 
