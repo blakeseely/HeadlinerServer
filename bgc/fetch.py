@@ -198,7 +198,11 @@ def _detail_fields(src):
     for blk in re.split(r'<div[^>]*class="[^"]*attraction[^"]*"', src)[1:]:
         bio = re.search(r'<div class="bio">(.*?)</div>', blk, re.S)
         if bio:
-            t = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", bio.group(1))).strip()
+            # unescape entities BEFORE collapsing: the venue's bio HTML
+            # carries plain &#8220;/&amp;/&nbsp; refs (browser renders the
+            # curly quotes), so keeping them raw is a capture artifact —
+            # audit P1-F1 2026-12-07 (15 bgc descriptions shipped entities)
+            t = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", bio.group(1)))).strip()
             if len(t) >= 80:
                 desc = t[:1500]
                 break
