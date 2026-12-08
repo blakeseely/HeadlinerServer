@@ -17,13 +17,14 @@ array under "data":, with per event:
   * venue
 
 Output: cache/calendar.json — one record per event.
-Fetch chain (since 2026-11-30): plain GET first; if the response is the
+Fetch chain (since 2026-12-08): plain GET first; if the response is the
 Vercel Security Checkpoint (HTTP 429/403 + checkpoint title, walled since
-2026-11-26), fall back to fetch_browser(): launch the Chrome-for-Testing
-binary that ships with Hermes headless on a debug port, let its JS engine
-solve the checkpoint (~5-15 s — a real Chromium passes it; curl/urllib and
-plain system-Chrome headless do NOT), then pull the DOM over a stdlib-only
-CDP WebSocket. Checkpoint clearance is per-browser (no cookie/IP to replay).
+2026-11-26), fall back to fetch_safari() — the real Safari via AppleScript,
+which clears the checkpoint unattended (~25 s). Headless Chrome-for-Testing
+(fetch_browser) no longer clears it (re-walled; fillmore fetches failed
+2026-12-07/-08) but stays as last resort. curl/urllib and plain
+system-Chrome headless do NOT pass; clearance is per-browser (no
+cookie/IP to replay).
 """
 import os, re, json, html, socket, subprocess, sys, tempfile, time
 import urllib.request, urllib.error
@@ -150,6 +151,69 @@ def _cdp_eval(s, mid, expr):
             if "error" in msg:
                 raise RuntimeError(f"CDP error: {msg['error']}")
             return msg["result"]["result"].get("value")
+
+
+# --- Safari (AppleScript) transport --------------------------------------------
+# Added 2026-12-08: Vercel re-walled headless Chrome-for-Testing — the
+# checkpoint no longer clears inside the 90 s budget (fillmore fetch failed
+# on the 12-07 and 12-08 nightlies; guard kept the 12-06 capture). Real
+# Safari passes the checkpoint in ~25 s and Safari AppleScript control runs
+# unattended on this machine (Allow JavaScript from Apple Events is on).
+# Order after a walled plain GET: Safari first (proven), headless CfT last.
+_SAFARI_SCRIPT = '''
+on run argv
+    set theURL to item 1 of argv
+    set maxWait to (item 2 of argv) as integer
+    tell application "Safari"
+        activate
+        if (count of windows) is 0 then
+            make new document with properties {URL:theURL}
+        else
+            tell front window to make new tab with properties {URL:theURL}
+        end if
+        set waited to 0
+        repeat while waited < maxWait
+            delay 2
+            set waited to waited + 2
+            set tname to ""
+            try
+                set tname to name of current tab of front window
+            end try
+            if tname is not "" and tname does not contain "Checkpoint" and tname does not contain "Just a moment" then
+                delay 2
+                set src to ""
+                try
+                    set src to source of current tab of front window
+                end try
+                if (count of src) > 20000 then
+                    try
+                        close current tab of front window
+                    end try
+                    return src
+                end if
+            end if
+        end repeat
+        try
+            close current tab of front window
+        end try
+        error "safari checkpoint did not clear within " & maxWait & "s"
+    end tell
+end run
+'''
+
+
+def fetch_safari(url=URL, budget_s=120):
+    """Drive the real Safari via osascript; return the cleared page HTML."""
+    p = subprocess.run(["osascript", "-e", _SAFARI_SCRIPT, url, str(budget_s)],
+                       capture_output=True, text=True, timeout=budget_s + 40)
+    if p.returncode != 0:
+        raise VercelWalled("safari fallback: " + (p.stderr or "").strip()[:200])
+    src = p.stdout
+    if is_checkpoint(src):
+        raise VercelWalled("safari fallback returned the checkpoint page")
+    if len(src) < 20000:
+        raise VercelWalled("safari fallback returned only %d bytes" % len(src))
+    return src
 
 
 def fetch_browser(url=URL, budget_s=90):
@@ -316,8 +380,12 @@ def main():
     try:
         src = fetch()
     except VercelWalled as w:
-        print(f"plain GET walled ({w}); falling back to headless-browser fetch…")
-        src = fetch_browser()
+        print(f"plain GET walled ({w}); falling back to Safari transport…")
+        try:
+            src = fetch_safari()
+        except Exception as s_err:
+            print(f"safari fallback failed ({s_err}); trying headless browser…")
+            src = fetch_browser()
     payload = rsc_payload(src)
     events = [norm_event(e) for e in extract_events(payload)]
     # dedup on tm_id + date, keep order, sort by date
