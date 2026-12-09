@@ -160,6 +160,16 @@ def _cdp_eval(s, mid, expr):
 # Safari passes the checkpoint in ~25 s and Safari AppleScript control runs
 # unattended on this machine (Allow JavaScript from Apple Events is on).
 # Order after a walled plain GET: Safari first (proven), headless CfT last.
+# Polls the TAB WE OPENED (never "current tab of front window": another
+# window stealing focus made the old script read — and return — a different
+# tab's source). Every Safari read is wrapped in `with timeout`: the Vercel
+# checkpoint runs JS continuously, and an unguarded `source of tab` against a
+# busy page BLOCKS THE APPLE EVENT FOREVER — try{} does not catch a hang, so
+# osascript never returned within budget (observed 2026-12-07..-09: page
+# cleared in Safari, fetcher stayed hung, tab leaked). With the timeout the
+# event errors out after N seconds, the loop keeps polling, and once the
+# checkpoint clears the read returns immediately. Cleared-ness is judged on
+# SOURCE CONTENT, not tab title (the checkpoint can show the real title).
 _SAFARI_SCRIPT = '''
 on run argv
     set theURL to item 1 of argv
@@ -168,33 +178,32 @@ on run argv
         activate
         if (count of windows) is 0 then
             make new document with properties {URL:theURL}
+            set tabIdx to 1
+            set theWin to front window
         else
-            tell front window to make new tab with properties {URL:theURL}
+            set theWin to front window
+            tell theWin to make new tab with properties {URL:theURL}
+            set tabIdx to (count of tabs of theWin)
         end if
         set waited to 0
         repeat while waited < maxWait
-            delay 2
-            set waited to waited + 2
-            set tname to ""
+            delay 3
+            set waited to waited + 3
+            set src to ""
             try
-                set tname to name of current tab of front window
+                with timeout of 8 seconds
+                    set src to source of tab tabIdx of theWin
+                end timeout
             end try
-            if tname is not "" and tname does not contain "Checkpoint" and tname does not contain "Just a moment" then
-                delay 2
-                set src to ""
+            if (count of src) > 20000 and src does not contain "Vercel Security Checkpoint" and src does not contain "This page is having a slideshow" then
                 try
-                    set src to source of current tab of front window
+                    close tab tabIdx of theWin
                 end try
-                if (count of src) > 20000 then
-                    try
-                        close current tab of front window
-                    end try
-                    return src
-                end if
+                return src
             end if
         end repeat
         try
-            close current tab of front window
+            close tab tabIdx of theWin
         end try
         error "safari checkpoint did not clear within " & maxWait & "s"
     end tell
