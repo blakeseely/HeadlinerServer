@@ -126,7 +126,7 @@ def main():
             event_page=r.get("event_page"),
             room=None,  # single-room (the Theater at BGC is a different venue)
             age_rating=_clean(r.get("age")),
-            description=r.get("description"),
+            artist_bio=r.get("description"),
         )
         shows.append(rec)
 

@@ -229,7 +229,8 @@ function renderDetail(){
   const pres=(s.presenters&&s.presenters.length)?s.presenters.map(a=>`<span class="chip">${esc(a)}</span>`).join(""):"";
   const fmt=s.set_format?`<span style="font-size:13px;color:var(--mut)">(${esc(s.set_format)})</span>`:"";
   const note=s.note?`<p style="font-size:12px;color:var(--warn);margin:10px 0 0">⚠ ${esc(s.note)}</p>`:"";
-  const desc=s.description?`<div class="lbl" style="margin-top:12px">Description (from site)</div><div class="desc">${esc(s.description)}</div>`:"";
+  const desc=s.description?`<div class="lbl" style="margin-top:12px">Show description (from site)</div><div class="desc">${esc(s.description)}</div>`:"";
+  const abio=s.artist_bio?`<div class="lbl" style="margin-top:12px">Main artist bio (from site)</div><div class="desc">${esc(s.artist_bio)}</div>`:"";
   const row=(lbl,val)=>`<div><div class="lbl">${lbl}</div><div class="val ${val?"":"miss"}">${esc(val)||"—"}</div></div>`;
   const ticketVal=s.ticket_status||(s.ticket_link?"available":"");
   const tick=ticketVal?`<span class="match ${ticketVal.toLowerCase().includes("sold")?"bad":"ok"}">${esc(ticketVal)}</span>`:"";
@@ -252,7 +253,7 @@ function renderDetail(){
        ${ticketVal?`<div><div class="lbl">Tickets</div><div class="val ${ticketVal?"":"miss"}">${tick}</div></div>`:""}
        ${s.room?row("Room", s.room):""} ${s.age_rating?row("Ages", s.age_rating):""}
      </div>
-     ${note} ${desc}
+     ${note} ${abio} ${desc}
      ${(s.ticket_link||s.event_page)?`<div>
        ${s.ticket_link?`<a class="btn" target="_blank" href="${esc(s.ticket_link)}">Buy tickets →</a>`:""}
        ${s.event_page?`<a class="plain" target="_blank" href="${esc(s.event_page)}" style="margin-left:10px">Open on website →</a>`:""}

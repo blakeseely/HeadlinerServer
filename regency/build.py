@@ -128,6 +128,21 @@ def desc_of(e):
     return d or None
 
 
+def headliner_bio(e):
+    """The first headliner association's bio (kept by fetch's slim()), as
+    clean text. The AEG blob attaches it to the top-billed artist record."""
+    a = e.get("associations") or {}
+    for r in a.get("headliners") or []:
+        b = r.get("bio")
+        if isinstance(b, str) and b.strip():
+            b = re.sub(r"<[^>]+>", " ", b)
+            b = re.sub(r"&[a-z]+;|&#\d+;", " ", b)
+            b = re.sub(r"\s+", " ", b).strip()
+            if len(b) >= 40:
+                return b
+    return None
+
+
 def main():
     rows = json.load(open(CAL))
     lookup = apple_music.load_lookup_cache(LOOKUP_CACHE)
@@ -198,6 +213,7 @@ def main():
             age_rating=e.get("age") or None,
             note=note,
             description=desc_of(e),
+            artist_bio=headliner_bio(e),
         )
         # Spotify: the AEG blob's association records carry only a performerId
         # (no name), so we zip them against the text-derived bill in order and

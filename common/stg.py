@@ -192,6 +192,39 @@ LECTURE_RE = re.compile(r"physicist|\bscientist\b|\bscience\b|\blecture\b", re.I
 _CC_RE = re.compile(r"comedy central", re.I)
 # recurring non-show programming (museum-style tours) — Crystal Ballroom rule
 RECURRING_RE = re.compile(r"(?i)^free .*tour$|first (?:thursday|saturday)")
+
+# Housekeeping prose STG stamps into the long event description after the
+# "Get Tickets" marker (accessibility programs, ticketing policy…). The
+# artist-facing bio is the remaining prose; if none survives, null.
+_STG_HOUSEKEEPING = re.compile(
+    r"(?i)closed caption|caption|audio descri|sensory|touch tour|"
+    r"open caption|\basl\b|sign language|accessib|parking|will call|"
+    r"box office|seating chart|get tickets|purchase tickets|"
+    r"make a reservation|for assistance|contact a|prohibited|"
+    r"no (?:camera|food|video|backstage)|re-entry|latecomers|"
+    r"late seating|runners|merch")
+
+
+def _artist_bio(desc_ld):
+    """Main-artist bio from the STG long description (desc_ld): the prose
+    AFTER the ticket-header 'Get Tickets' marker, with housekeeping
+    sentences dropped. None when the page carries no real artist text."""
+    import html as _h
+    if not desc_ld:
+        return None
+    t = re.sub(r"<[^>]+>", " ", desc_ld)
+    t = re.sub(r"\s+", " ", _h.unescape(t)).strip()
+    parts = re.split(r"(?i)Get Tickets\b", t)
+    if len(parts) < 2:
+        return None
+    tail = " ".join(p.strip() for p in parts[1:] if p.strip())
+    sents = re.split(r"(?<=[.!?:])\s+", tail)
+    keep = [s for s in sents if not _STG_HOUSEKEEPING.search(s)]
+    # drop leading fragments cut from the header ("12, 2026." etc.)
+    while keep and (len(keep[0]) < 25 or re.match(r"^(?:[\d,.\s]+|\W)", keep[0])):
+        keep.pop(0)
+    bio = " ".join(keep).strip()
+    return bio if len(bio) >= 150 else None
 _PRESENTER_RE = re.compile(r"(?i)^stg\b.*(present|welcome)")
 _GUEST_RE = re.compile(r"(?i)^special guests?:?\s*$")
 _DATE_LINE_RE = re.compile(r"(?i)^(mon|tues|tue|wed|thur|thu|fri|sat|sun)[a-z]*,?\s+\w+\.?\s+\d")
@@ -353,6 +386,7 @@ def build_shows(data, venue_key, common_build, apple_music, bill, spotify,
             room=None,
             age_rating=_age(content),
             note=note,
+            artist_bio=_artist_bio(o.get("desc_ld")),
         )
         shows.append(rec)
     shows.sort(key=lambda s: (s.get("date") or "9999"))

@@ -178,7 +178,7 @@ def main():
             headline_artists=[apple_music.artist_obj(h, lookup) for h in heads],
             support_artists=[apple_music.artist_obj(s, lookup) for s in support],
             show_title=tour,
-            description=r.get("description"),
+            artist_bio=r.get("description"),
             date=parse_date(r.get("date")),
             doors=doors or None,
             show_time=r.get("show_time"),

@@ -207,7 +207,7 @@ def main():
             event_page=r.get("event_page"),
             age_rating=(age or None),
             note=(note or None),
-            description=(desc[:1000] or None) if desc else None,
+            artist_bio=(desc[:1000] or None) if desc else None,
         ))
 
     spotify.merge_shows(shows, spotify.from_captures(details))

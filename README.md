@@ -104,10 +104,12 @@ Top level (every venue, same 13 keys):
 }
 ```
 
-Each show (18 keys — superset, null where a venue doesn't have the field):
+Each show (19 keys — superset, null where a venue doesn't have the field):
 `event_type, needs_review, headline_artists, support_artists, multi_artist,
 show_title, presenters, set_format, date, doors, show_time,
-ticket_link, ticket_status, event_page, room, age_rating, note, description`.
+ticket_link, ticket_status, event_page, room, age_rating, note, description,
+artist_bio`. `description` is the show's own blurb and `artist_bio` the main
+artist's own description, both verbatim venue text — kept separate on purpose.
 `event_page` is null for calendar placeholder rows (a promoter listing with
 no detail page — bellyup "Private Event"). **Upcoming-only retention
 (schema 5):** `run_build` drops shows whose date is strictly before the

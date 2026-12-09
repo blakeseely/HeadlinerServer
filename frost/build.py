@@ -150,7 +150,7 @@ def main():
             event_page=r.get("event_page"),
             age_rating=r.get("age"),
             note=note,
-            description=(desc[:1200] or None) if desc else None,
+            artist_bio=(desc[:1200] or None) if desc else None,
         ))
 
     stats = {

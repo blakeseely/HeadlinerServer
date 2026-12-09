@@ -65,9 +65,18 @@ def slim(e):
         e["venue"] = {"title": v.get("title"), "city": v.get("city")}
     a = e.get("associations")
     if isinstance(a, dict):
+        # The HEADLINER bio is published per artist record — keep exactly one
+        # copy (capped) for the feed's artist_bio; support bios and the media
+        # blobs stay stripped for cache size.
+        kept_bio = False
         for k in ("headliners", "supportingActs", "additionalPerformers"):
             for rec in a.get(k) or []:
-                for heavy in ("bio", "media", "keywords"):
+                bio = rec.pop("bio", None)
+                if k == "headliners" and not kept_bio and isinstance(bio, str) \
+                        and bio.strip():
+                    rec["bio"] = bio[:2500]
+                    kept_bio = True
+                for heavy in ("media", "keywords"):
                     rec.pop(heavy, None)
     return e
 

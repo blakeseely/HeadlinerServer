@@ -98,7 +98,8 @@ SHOULD_FIELDS = [
     "room",             # str|null: room/stage name for multi-room venues (e.g. "Swedish American Hall (upstairs)")
     "age_rating",       # str|null
     "note",             # str|null
-    "description",      # str|null
+    "description",      # str|null  (the show's own blurb, from the site)
+    "artist_bio",       # str|null  (the MAIN artist's own description, from the site)
 ]
 
 # Fields whose absence is a problem in the reviewer (drives status flags):
@@ -161,7 +162,8 @@ def show(event_type=None, needs_review=False,
          show_title=None, presenters=None, set_format=None,
          date=None, doors=None, show_time=None,
          ticket_link=None, ticket_status=None, event_page=None,
-         room=None, age_rating=None, note=None, description=None):
+         room=None, age_rating=None, note=None, description=None,
+         artist_bio=None):
     """Build one show record in the shared shape (missing values -> None)."""
     import datetime as _dt
     rec = {
@@ -183,6 +185,7 @@ def show(event_type=None, needs_review=False,
         "age_rating": age_rating,
         "note": note,
         "description": description,
+        "artist_bio": artist_bio,
     }
     _promote_status_headliner(rec)
     return rec
@@ -239,6 +242,7 @@ def field_hints():
         "age_rating": "free_string",
         "note": "free_string",
         "description": "free_string",
+        "artist_bio": "free_string",   # the MAIN artist's own description (venue text)
         "artist.name": "free_string",     # as billed
         "artist.apple_music": "url",
         "artist.spotify": "url",
@@ -297,7 +301,7 @@ def normalize(shows):
                 s.setdefault(f, None)
                 if s.get(f):
                     s[f] = canonical_status(s[f])
-            elif f in ("note", "description"):
+            elif f in ("note", "description", "artist_bio"):
                 s.setdefault(f, None)
                 # Capture-artifact cleanup only (the description caps leave
                 # trailing spaces; HTML parsing leaks nbsp). Interior spacing
@@ -305,6 +309,11 @@ def normalize(shows):
                 if isinstance(s.get(f), str):
                     s[f] = re.sub(r"[ \t]+\n", " ", s[f]).replace(
                         "\u00a0", " ").strip()
+                    # uniform hard ceiling on the long free-text fields
+                    # (bios can run 6KB+ on STG/AEG pages); venue-side caps
+                    # stay where they are — this is the outer bound.
+                    if f in ("description", "artist_bio") and len(s[f]) > 2000:
+                        s[f] = s[f][:2000].rstrip() + "…"
             else:
                 s.setdefault(f, None)
     return shows
@@ -408,7 +417,16 @@ def run_build(venue, venue_id, venue_url, source_url, shows, stats):
         "metro": g.get("metro"),
         "neighborhood": g.get("neighborhood"),
         "address": g.get("address"),
-        "schema": 7,  # incremented on any schema change; clients gate on it
+        "schema": 8,  # incremented on any schema change; clients gate on it
+                      # 8 (2026-12-09) — added `artist_bio` to the show record
+                      # (nullable free-string): the MAIN artist's own
+                      # description as published on the venue's site, kept
+                      # SEPARATE from `description` (the show's own blurb).
+                      # Show records are now 19 keys; field_hints 27.
+                      # Venues whose site text is the artist's bio populate
+                      # artist_bio and leave description null; venues whose
+                      # text is the show blurb keep description and leave
+                      # artist_bio null. Feed top-level is still 14 keys.
                       # 7 (2026-11-11) — added `address` (top-level, from
                       # registry): the venue's street address, confirmed
                       # once when the venue was added. Feed files are now
