@@ -313,7 +313,10 @@ def normalize(shows):
                     # (bios can run 6KB+ on STG/AEG pages); venue-side caps
                     # stay where they are — this is the outer bound.
                     if f in ("description", "artist_bio") and len(s[f]) > 2000:
-                        s[f] = s[f][:2000].rstrip() + "…"
+                        # the ellipsis counts toward the cap — final value
+                        # stays <=2000 chars (audit 2026-12-09 caught the
+                        # 2001-char off-by-one)
+                        s[f] = s[f][:1999].rstrip() + "…"
             else:
                 s.setdefault(f, None)
     return shows
