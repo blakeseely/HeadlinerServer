@@ -225,11 +225,88 @@ def fetch_safari(url=URL, budget_s=120):
     return src
 
 
+def _headless_probe(exe, wait_s=10):
+    """True if this headless build actually RENDERS a page over CDP.
+    chromium-1254 (Chrome 158, installed ~2026-12) creates the /json/new
+    target but its headless renderer never navigates off about:blank
+    (forever '<html><head></head><body></body></html>', empty title) — it
+    masqueraded as "checkpoint did not clear" while the wall was fine
+    (fillmore freeze 2026-12-10/-11). data: URL smoke test, no network."""
+    import http.client
+    try:
+        with tempfile.TemporaryDirectory(prefix="fm_probe_") as udd:
+            srv = socket.socket(); srv.bind(("127.0.0.1", 0)); port = srv.getsockname()[1]; srv.close()
+            proc = subprocess.Popen(
+                [exe, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run",
+                 f"--remote-debugging-port={port}", f"--user-data-dir={udd}", "about:blank"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                def hj(path, method="GET"):
+                    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    c.request(method, path)
+                    d = c.getresponse().read().decode()
+                    c.close()
+                    return json.loads(d) if d else None
+                up = False
+                for _ in range(wait_s):
+                    try:
+                        hj("/json/version")
+                        up = True
+                        break
+                    except Exception:
+                        time.sleep(1)
+                if not up:
+                    return False
+                try:
+                    hj("/json/new?data:text/html,fmprobe", "PUT")
+                except Exception:
+                    hj("/json/new?data:text/html,fmprobe")
+                for _ in range(6):
+                    time.sleep(1)
+                    try:
+                        for t in (hj("/json/list") or []):
+                            if (t.get("type") == "page"
+                                    and (t.get("url") or "").startswith("data:text/html")
+                                    and t.get("webSocketDebuggerUrl")):
+                                s = _ws_connect(t["webSocketDebuggerUrl"])
+                                v = _cdp_eval(s, 1, "document.body ? document.body.textContent : ''")
+                                s.close()
+                                if v and "fmprobe" in v:
+                                    return True
+                    except Exception:
+                        pass
+                return False
+            finally:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=8)
+                except Exception:
+                    proc.kill()
+    except Exception:
+        return False
+
+
 def fetch_browser(url=URL, budget_s=90):
-    """Headless Chrome-for-Testing solves the checkpoint's JS; grab the DOM."""
-    exe = next((c for c in CHROME_CANDIDATES if os.path.exists(c)), None)
-    if not exe:
-        raise VercelWalled("no Chromium-family binary for the browser fallback")
+    """Headless Chrome-for-Testing solves the checkpoint's JS; grab the DOM.
+    Try every candidate binary: a build that fails the render probe is
+    skipped outright, and a candidate that cannot clear the wall falls
+    through to the next (clearance is per-browser anyway)."""
+    last = None
+    for exe in CHROME_CANDIDATES:
+        if not os.path.exists(exe):
+            continue
+        if not _headless_probe(exe):
+            continue
+        try:
+            return _fetch_browser_one(exe, url, budget_s)
+        except VercelWalled as e:
+            last = e
+    if last is not None:
+        raise last
+    raise VercelWalled("no Chromium-family binary passed the render probe")
+
+
+def _fetch_browser_one(exe, url, budget_s):
     import http.client
     with tempfile.TemporaryDirectory(prefix="fm_cdp_") as udd:
         srv = socket.socket(); srv.bind(("127.0.0.1", 0)); port = srv.getsockname()[1]; srv.close()
