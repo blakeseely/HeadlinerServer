@@ -52,8 +52,11 @@ MONTHS = {n: i + 1 for i, n in enumerate(
      "july", "august", "september", "october", "november", "december"])}
 
 # A ticket/event link: any of the real ticketers, or the spam-filter wrapper.
+# eventbrite added 2026-12-12: the YOI TOKI 2027-01-08 card's only href is a
+# bare eventbrite.com URL; without the alternation it keyed to None and the
+# whole show was silently dropped from the feed (audit 2026-12-12 MEDIUM).
 TICKET_RE = re.compile(
-    r'href="([^"]*(?:seetickets|eventim|ticketmaster|sickening|urldefense)[^"]*)"')
+    r'href="([^"]*(?:seetickets|eventim|ticketmaster|sickening|eventbrite|urldefense)[^"]*)"')
 
 
 def fetch(url=API):

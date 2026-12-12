@@ -40,12 +40,24 @@ import html as _html
 UA = None  # curl default; do NOT impersonate Chrome here (neumos 406s it)
 
 
-def _get(url):
+def _get(url, retries=3):
     cmd = ["curl", "-sL", "--compressed", "-m", "25"]
     if UA:
         cmd += ["-A", UA]
     cmd.append(url)
-    return subprocess.run(cmd, capture_output=True, text=True).stdout
+    r = None
+    for i in range(retries):
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode == 0 and r.stdout.strip():
+            return r.stdout
+        if i < retries - 1:
+            import time
+            time.sleep(2)
+    # Hard failure must NOT masquerade as an empty calendar page: raise so
+    # update_all's collapse guard keeps the last-known-good feed (a transient
+    # curl blip returning "" silently truncated the whole walk before).
+    rc = getattr(r, "returncode", "?")
+    raise RuntimeError(f"fetch failed ({retries} tries, rc={rc}): {url}")
 
 
 def _text(frag):
@@ -134,7 +146,17 @@ def _cards_b(html):
 
 
 def fetch_calendar(base):
-    """Full upcoming calendar cards for an AEG venue site (both flavors)."""
+    """Full upcoming calendar cards for an AEG venue site (both flavors).
+
+    The events_ajax endpoint only honours offsets that are multiples of the
+    page window (any offset is floored to one — offset 16 returns the page-0
+    window), so overlap stepping is impossible. A card sitting exactly at a
+    window boundary is lost when the venue publishes/removes an event BETWEEN
+    sequential offset fetches (Bad Suns 2027-01-28 vanished from the 2026-12-12
+    01:08 capture, back by 02:00 — a one-card boundary skip). Fix: walk the
+    whole offset ladder 3 times and union the results; a transient inter-page
+    shift moves the boundary card somewhere a pass will catch it.
+    """
     html0 = _get(base.rstrip("/") + "/events/")
     cards0 = _cards_a(html0) + _cards_b(html0)
     cards = list(cards0)
@@ -143,26 +165,33 @@ def fetch_calendar(base):
     # for a 12-page site and the calendar ends truncated (neumos shipped 12
     # of ~24 events; caught by the cleanroom validator 2026-11-07).
     step = len(cards0) or 20
-    off, prev_sig = step, None
-    while off <= 400:
-        raw = _get(f"{base.rstrip('/')}/events/events_ajax/{off}")
-        try:
-            html = json.loads(raw)
-        except Exception:
-            html = raw
-        if isinstance(html, dict):
-            html = html.get("html", "")
-        if not isinstance(html, str):
-            break
-        page = _cards_a(html) + _cards_b(html)
-        if not page:
-            break
-        cards.extend(page)
-        sig = {c["detail"] or (c["head"], c["date"]) for c in page}
-        if sig == prev_sig:
-            break  # offset clamped at the last page
-        prev_sig = sig
-        off += step
+    seen = {c["detail"] or (c["head"], c["date"]) for c in cards0}
+    for _pass in range(3):
+        off, prev_sig = step, None
+        new_this_pass = 0
+        while off <= 400:
+            raw = _get(f"{base.rstrip('/')}/events/events_ajax/{off}")
+            try:
+                html = json.loads(raw)
+            except Exception:
+                html = raw
+            if isinstance(html, dict):
+                html = html.get("html", "")
+            if not isinstance(html, str):
+                break
+            page = _cards_a(html) + _cards_b(html)
+            if not page:
+                break
+            cards.extend(page)
+            sig = {c["detail"] or (c["head"], c["date"]) for c in page}
+            if sig == prev_sig:
+                break  # offset clamped at the last page
+            prev_sig = sig
+            new_this_pass += len(sig - seen)
+            seen |= sig
+            off += step
+        if new_this_pass == 0:
+            break  # a whole pass surfaced nothing new: union has converged
     # dedup by detail url
     seen, out = set(), []
     for c in cards:
