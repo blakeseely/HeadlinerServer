@@ -11,10 +11,16 @@ The schedule lives in TWO open endpoints that are joined by event URL:
 | TEC REST `GET /wp-json/tribe/events/v1/events?per_page=50&page=N` | the FULL upcoming window (~70 rows / 2 years): ISO `start_date` (verified to be the SHOW start, not doors), description, cost, canonical URL. No ticket links, no lineup. |
 | card grid — homepage + `/events/page/2…N/` (12 cards/page, ends at a 404) | what the venue BILLS as its show calendar: promoter, tour-tail h1 (`display-in-title`), h2 subtitle (`hidden-card-title`), and the `buy-button` → etix.com. No dates with a year. |
 
-BACKBONE = the card grid. The REST rows with no card (~17) are recurring
-non-show programming (History & Art Tour, First Thursday market) — the
-fetch SKIPS them and prints their titles as a warning, so a real show ever
-appearing card-less is visible, not silent.
+BACKBONE = the card grid, but the REST rows are the universe: card-less REST
+rows come IN with billing recovered from their detail page (Trampled by
+Turtles 2027-02-19, found by the validator 2026-11-06). Only the documented
+non-show classes are SKIPPED, with their titles printed so a real show ever
+dropped this way is visible, not silent: recurring programming
+(History & Art Tour, First Thursday market) by title (`RECURRING_PROGRAM`),
+and the community-day class (a free all-ages open-house anniversary day —
+Crystal Blocks' 113th Birthday Bash, audit 2026-12-18) by title `COMMUNITY_DAY`
+only when the row carries neither billing nor a ticket link. The nightly
+validator mirrors both via `SOURCES['crystalball'].exclude_re`.
 
 ## The two card flavors
 

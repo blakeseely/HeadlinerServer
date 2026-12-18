@@ -66,6 +66,17 @@ DETAIL_MAX = 160
 # the venue's recurring non-show programming (museum tour, monthly market) —
 # deliberately NOT in the feed; mirror: validator SOURCES['crystalball'].exclude_re
 RECURRING_PROGRAM = re.compile(r"(?i)history\s*(?:&|and|–|-)\s*art\s*tour|first\s+thursday")
+# community-day class (audit 2026-12-18): the venue's free all-ages open-house
+# anniversary day (Crystal Blocks' 113th Birthday Bash 2027-02-07) publishes on
+# the calendar with NO billed headliner (card or detail) and NO ticket link —
+# schedule-block content (museum tours, history talks, drag, buskers, free
+# DJs). Not a bookable show: same intent class as RECURRING_PROGRAM,
+# deliberately NOT in the feed; mirror: validator SOURCES['crystalball']
+# .exclude_re. Drop requires BOTH mechanical signals (no head, no ticket
+# link) on top of the title class — if the venue ever bills and sells tickets
+# for a "birthday bash", the generator keeps the row and the validator's
+# exclusion resurfaces as a visible NOT-IN-LIVE re-check, never a silent loss.
+COMMUNITY_DAY = re.compile(r"(?i)\bbirthday\s+bash\b")
 
 
 def fetch(url, retries=2):
@@ -345,6 +356,17 @@ def main():
             r["ticket_link"] = d["ticket_link"]
             r["ticket_status_raw"] = r["ticket_status_raw"] or "Tickets"
 
+    # Documented community-day drop (see COMMUNITY_DAY): rows the venue
+    # published with neither billing nor a buy path. Visible, never silent.
+    keep, community = [], []
+    for r in rows:
+        if (not r.get("head_billed") and not r.get("ticket_link")
+                and COMMUNITY_DAY.search(r.get("rest_title") or "")):
+            community.append((r.get("date") or "?") + "  " + (r.get("rest_title") or "?"))
+        else:
+            keep.append(r)
+    rows = keep
+
     json.dump(rows, open(os.path.join(CACHE, "shows.json"), "w"),
               indent=1, ensure_ascii=False)
 
@@ -356,6 +378,10 @@ def main():
         print(f"    {line}")
     if len(skipped) > 10:
         print(f"    ... +{len(skipped) - 10} more")
+    if community:
+        print(f"community-day non-shows dropped (documented class): {len(community)}")
+        for line in community:
+            print(f"    {line}")
     if dropped:
         print(f"WARNING cards without a REST row (skipped): {len(dropped)}")
         for line in dropped[:10]:
