@@ -16,17 +16,21 @@ all it takes. Each card carries:
   * ticket link              first ticket-vendor <a> inside .event-data
                             (Buy Tickets / Sold Out!)
 
-Output: cache/calendar.json — one record per unique event.
-Detail-page description + category classification happen later in build.py
-against descriptions captured into cache/details.json (browser pass).
+Output: cache/calendar.json — one record per unique event. Detail-page text
+(desc = venue stamp zone, bio = artist/film body) is captured INCREMENTALLY
+into cache/details.json by a plain GET per new slug (the old "browser pass"
+was a manual job that silently went stale — 33/58 rows lost their classifier
+evidence and Female Trouble, a 35mm film screening, shipped as music,
+audit 2026-12-20). build.py classifies against these fields.
 """
-import os, re, json, html, urllib.request, sys
+import os, re, json, html, time, urllib.request, sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common import spotify
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(ROOT, "cache", "calendar.json")
+DETAILS = os.path.join(ROOT, "cache", "details.json")
 SPOTIFY_CACHE = os.path.join(ROOT, "cache", "spotify.json")
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 " \
      "(KHTML, like Gecko) Chrome/125.0 Safari/537.36"
@@ -102,12 +106,103 @@ def parse_cards(src):
     return rows
 
 
+def _block_text(seg):
+    """Paragraph-preserving text of an HTML fragment (details.json keeps
+    real newlines between <p> blocks)."""
+    if not seg:
+        return None
+    s = re.sub(r"<br\s*/?>", "\n", seg, flags=re.I)
+    s = re.sub(r"</p\s*>\s*<p[^>]*>", "\n\n", s, flags=re.I)
+    s = re.sub(r"</?p[^>]*>", "\n\n", s, flags=re.I)
+    s = re.sub(r"<[^>]+>", "", s)
+    s = html.unescape(s)
+    lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in s.split("\n")]
+    out, blank = [], 0
+    for ln in lines:
+        if ln:
+            out.append(ln)
+            blank = 0
+        elif out and blank < 1:
+            blank += 1
+    return "\n".join(out).strip() or None
+
+
+def _first_div_end(seg):
+    """Index of the </div> that closes the block whose opener starts seg.
+    Both zones hold only <p>/<em>/<strong>, so depth never exceeds 1 and the
+    first closer is the right one (verified on live pages 2026-12-20)."""
+    depth = 0
+    for m in re.finditer(r"<(/?)div\b[^>]*>", seg):
+        depth += -1 if m.group(1) else 1
+        if depth <= 0:
+            return m.start()
+    return -1
+
+
+def _zone(src, class_re, stop_re=None):
+    """Text of the first element whose class matches class_re, up to its
+    closing </div>; a stop_re (the next sibling block) wins when earlier."""
+    m = re.search(r'<div class="' + class_re + r'"[^>]*>', src)
+    if not m:
+        return None
+    seg = src[m.end():]
+    end = _first_div_end(seg)
+    if stop_re:
+        s = re.search(stop_re, seg)
+        if s and (end < 0 or s.start() < end):
+            end = s.start()
+    if end < 0:
+        end = len(seg)
+    return _block_text(seg[:end])
+
+
+def fetch_details(url):
+    """One detail page -> {title, url, desc, bio}, matching the shape
+    details.json already holds. desc is the venue's stamp zone (all-ages /
+    rating disclaimer / "Film format subject to change."), bio the body."""
+    src = fetch(url)
+    if not src:
+        return None
+    t = re.search(r"<title>(.*?)</title>", src, re.S)
+    rec = {
+        "title": clean(t.group(1)) if t else None,
+        "url": url,
+        "desc": _zone(src, r"more-information event-description",
+                      r'<div class="share-this-show">'),
+        "bio": _zone(src, r"bio"),
+    }
+    return rec if (rec["desc"] or rec["bio"]) else None
+
+
 def main():
     src = fetch()
     rows = parse_cards(src)
     open(os.path.join(ROOT, "cache", "calendar_raw.html"), "w").write(src)
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     json.dump(rows, open(OUT, "w"), indent=1, ensure_ascii=False)
+    # Detail pages, incremental: only NEW slugs hit the network (the
+    # foxoakland/crystalball pattern). A failed page simply stays absent
+    # and is retried a night later; build.py then classifies on whatever
+    # evidence remains (card topline/bottomline stamps).
+    details = {}
+    if os.path.exists(DETAILS):
+        try:
+            details = json.load(open(DETAILS))
+        except ValueError:
+            details = {}
+    new, failed = 0, []
+    for r in rows:
+        if r["url"] in details:
+            continue
+        rec = fetch_details(r["url"])
+        if rec:
+            details[r["url"]] = rec
+            new += 1
+        else:
+            failed.append(r["url"].rsplit("/", 1)[-1])
+        time.sleep(0.25)
+    if new:
+        json.dump(details, open(DETAILS, "w"), indent=1, ensure_ascii=False)
     # Spotify: each event detail page publishes per-attraction links (strategy
     # A in common.spotify). Incremental — only new slugs hit the network; a
     # film page simply yields no link (honest null, like a not-found match).

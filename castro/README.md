@@ -8,7 +8,7 @@ Cloudflare-protected (need a real browser).
 | Step | File | Output |
 |------|------|--------|
 | 1. Fetch | `fetch_calendar.py` | `cache/calendar.json` (per card: title, date, doors/show times, topline/bottomline, ticket link + status) |
-| 2. Details | browser-captured | `cache/details.json` (per event page: `desc` + `bio`) — re-capture is a manual browser step, not part of `build.py` |
+| 2. Details | `fetch_calendar.py` (incremental GET per new slug) | `cache/details.json` (per event page: `desc` venue-stamp zone + `bio` body). Was a manual browser step; it silently went stale and a 35mm film screening shipped as music (audit 2026-12-20) |
 | 3. Build | `build.py` | `data/shows.json` (shared format; `stats.event_types` block) |
 
 ```

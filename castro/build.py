@@ -97,10 +97,17 @@ def classify(title, desc, bio, topline, bottomline):
     b = re.sub(r"\s+", " ", (bio or "")).strip()
     d = re.sub(r"\s+", " ", (desc or "")).strip()
     tl = re.sub(r"\s+", " ", (topline or "")).strip()
+    bl = re.sub(r"\s+", " ", (bottomline or "")).strip()
 
     if re.match(r"^dj\b", t, re.I):
         return "music", False
-    if FILM_STAMP_RE.search(d) or FILM_STAMP_RE.search(tl):
+    # A format/festival stamp anywhere on the CARD (topline, bottomline) or
+    # in the desc zone is decisive: movies are the only bookings that carry
+    # "in 35mm"/"in 70mm"/"4k restoration"/rating disclaimers. Female Trouble
+    # 2026-12-22 shipped as music because bottomline — where the venue puts
+    # "in 35mm" — was scanned by nothing (audit 2026-12-20).
+    if (FILM_STAMP_RE.search(d) or FILM_STAMP_RE.search(tl)
+            or FILM_STAMP_RE.search(bl)):
         return "film", False
     # Film promoter credit in the topline — a strong venue signal that fires
     # BEFORE the music fallback (the detail-page desc/bio is often only the
@@ -118,7 +125,11 @@ def classify(title, desc, bio, topline, bottomline):
         return "music", False
     if COMEDY_RE.search(b):
         return "comedy", False
-    if FILM_SOFT_RE.search(d) or FILM_SOFT_RE.search(tl) or FILM_SOFT_RE.search(b):
+    # Soft evidence classifies film (reviewable in the viewer, like the
+    # original soft path). bottomline included: fetch_calendar's own docs
+    # cite "Directed by ..." there as the film-card example.
+    if (FILM_SOFT_RE.search(d) or FILM_SOFT_RE.search(tl)
+            or FILM_SOFT_RE.search(b) or FILM_SOFT_RE.search(bl)):
         return "film", False
     if OTHER_RE.search(t) or OTHER_RE.search(b):
         return "other", False
