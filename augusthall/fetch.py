@@ -66,7 +66,7 @@ def parse_listing(page_html):
     return cards, maxp
 
 
-def fetch_listing():
+def _walk_listing():
     cards, seen = [], set()
     page = 1
     while page <= MAX_PAGES:
@@ -81,6 +81,35 @@ def fetch_listing():
             break
         page += 1
         time.sleep(0.3)
+    return cards
+
+
+def fetch_listing():
+    """Two-pass walk unioned by URL (audit 2026-12-20 fix).
+
+    TicketWeb was observed serving a TRUNCATED listing delivery: page 2
+    came back one card short with its pagination footer shrunk (maxp 3
+    -> 2), so the walk terminated early and the 8-card April-June tail
+    silently dropped (47 -> 39 rows). Signature of the Red-Fang class
+    (musicbox, 2026-12-14): a pure tail chop while every dropped show's
+    own event page stays live. Bad-Suns class fixed the same way for AEG
+    (union of repeat passes, 2026-12-12). A genuine venue removal is
+    absent from BOTH passes and still drops out; the union can only add
+    rows that were actually published between the two passes (run_build
+    re-sorts, so mid-run additions stay ordered).
+    """
+    cards = _walk_listing()
+    time.sleep(2.0)
+    seen = {c["url"] for c in cards}
+    added = 0
+    for c in _walk_listing():
+        if c["url"] not in seen:
+            seen.add(c["url"])
+            cards.append(c)
+            added += 1
+    if added:
+        print(f"listing: pass 2 added {added} card(s) the first walk missed "
+              f"(truncated delivery or mid-run publish)")
     return cards
 
 
