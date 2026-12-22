@@ -83,7 +83,14 @@ FILM_SOFT_RE = re.compile(
 MUSIC_RE = re.compile(
     r"\b(dj\b|band|artist|album|record|records|songs?|songwriter|producer|"
     r"musician|live show|acoustic|dj set)\b", re.I)
-COMEDY_RE = re.compile(r"comedian|stand-?up|comedy|live special taping", re.I)
+COMEDY_RE = re.compile(r"comedian|stand-?up|comedy|live special taping"
+                       # Name evidence (Conan O'Brien & the Vigodas tour,
+                       # user report 2026-12-22): a live Conan O'Brien bill is
+                       # comedy/variety, never music; the Vigodas are his
+                       # sketch troupe. The venue card + detail page carry ZERO
+                       # genre text (plain all-ages stub, no topline), so only
+                       # a name rule can catch it before the music fallback.
+                       r"|conan o.?brien|vigodas", re.I)
 # Non-music, non-film, non-comedy bookings (spoken word, awards).
 OTHER_RE = re.compile(r"story[ ]?slam|grand[ ]?slam|legends[ ]?awards", re.I)
 
