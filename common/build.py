@@ -71,6 +71,27 @@ def canonical_status(t):
     return _STATUS_CANON.get(norm, t)
 
 
+# A '&' inside ONE band name is not a compound bill. Band-name patterns the
+# crude "&-in-head" heuristic misflags (audit 2026-12-29 LOW): possessive
+# connector ('Big Sandy & His Fly-Rite Boys'), the solo+backing-band '& The X'
+# convention ('Glen Matlock & The Maestros', 'Tommy Castro & The Painkillers'),
+# and comma-punctuated band names ('Earth, Wind & Fire'). Genuine co-bills
+# ('Jason Isbell and the 400 Unit & Drive-By Truckers', 'Fred Tackett & Scott
+# Sharrard') keep flagging true.
+_BAND_CONNECTOR_RE = re.compile(r"&\s*(?:his|her|their|our|my|the)\b", re.I)
+
+
+def multi_from_head(head):
+    """True when an '&' in a headline string separates two billed acts."""
+    if not head or "&" not in head:
+        return False
+    if _BAND_CONNECTOR_RE.search(head):
+        return False
+    if "," in head:
+        return False
+    return True
+
+
 def canonical_presenters(p):
     """Strip stray trailing/leading dashes and collapse spaces in presenter
     strings (L3: 'Young the Giant -' from a '<name> -' capture)."""

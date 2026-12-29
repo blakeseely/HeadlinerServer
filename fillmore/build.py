@@ -104,9 +104,10 @@ def split_time(ii):
 def clean_desc(ii):
     if not ii:
         return None
+    import html as _h
     s = re.sub(r"OPEN DANCE FLOOR / STANDING ROOM ONLY", "", ii, flags=re.I)
     s = re.sub(r"STANDING ROOM ONLY", "", s, flags=re.I)
-    s = re.sub(r"\s+", " ", s).strip(" /.")
+    s = re.sub(r"\s+", " ", _h.unescape(s)).strip(" /.")
     return s or None
 
 

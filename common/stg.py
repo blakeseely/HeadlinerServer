@@ -232,8 +232,12 @@ _SPECIAL_GUEST_RE = re.compile(r"(?i)^special guests?:\s*(.+)$")
 
 
 def _lines(content):
+    # unescape AFTER tag-drop so &lt;-style entities can never forge tags
+    # (audit 2026-12-29 MEDIUM: raw &amp; leaked into hero-derived
+    # show_titles and 'Special Guests' support names, incl. artist names)
+    import html as _h
     txt = re.sub(r"<[^>]+>", "\n", content or "")
-    return [re.sub(r"\s+", " ", l).strip() for l in txt.split("\n") if l.strip()]
+    return [re.sub(r"\s+", " ", _h.unescape(l)).strip() for l in txt.split("\n") if l.strip()]
 
 
 def _hero(content):
