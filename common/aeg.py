@@ -202,6 +202,55 @@ def fetch_calendar(base):
     return out
 
 
+def revive_dropped(cards_now, prev_cards, max_check=15):
+    """Bad-Suns-class repair (recurred at neumos 2027-01-01: Lady Radiator
+    2027-02-25). A venue-side list shift BETWEEN the independent offset
+    fetches (a midnight expiry flush lands exactly in the crawl window)
+    pushes one boundary card into a window gap, and a shift that persists
+    across all ladder passes defeats the 3-pass union (union only covers
+    TRANSIENT shifts). Recovery uses the venue's own ground truth: every
+    card that was in yesterday's capture but is absent from tonight's walk
+    gets its OWN detail page fetched; the card is revived only when that
+    page prints BOTH the card's exact date (full/abbrev month, comma-free
+    or not) AND the headliner name. Genuinely removed events redirect to
+    the /events listing (body lacks date+name — verified 2027-01-01 on the
+    removed NYE card) or 404 -> no revival, correctly dropped.
+    Both directions verified 2027-01-01 (live revive; shifted-date and
+    fake-id negatives NOT revived)."""
+    import datetime
+    today = datetime.date.today().isoformat()
+    have = {c.get("detail") or (c.get("head"), c.get("date")) for c in cards_now}
+    out = list(cards_now)
+    revived, lost = [], []
+    checks = 0
+    for c in prev_cards or []:
+        k = c.get("detail") or (c.get("head"), c.get("date"))
+        if k in have or not c.get("detail") or not c.get("date"):
+            continue
+        if c["date"] < today:
+            continue  # past-dated expiry is normal retention rotation
+        if checks >= max_check:
+            break
+        checks += 1
+        try:
+            body = _get(c["detail"]) or ""
+        except Exception:
+            lost.append((c["date"], c.get("head"), "fetch failed"))
+            continue
+        t = _html.unescape(body).lower()
+        blob = re.sub(r"[^a-z0-9]", "", t)
+        d = datetime.date.fromisoformat(c["date"])
+        cands = {f"{m} {d.day}{c_} {d.year}" for m in (d.strftime("%B"), d.strftime("%b")) for c_ in ("", ",")}
+        want_date = any(re.sub(r"[^a-z0-9]", "", x.lower()) in blob for x in cands)
+        want_head = re.sub(r"[^a-z0-9]", "", _html.unescape(c.get("head") or "").lower())
+        if want_date and want_head and want_head in blob:
+            out.append(c)
+            revived.append((c["date"], c.get("head")))
+        else:
+            lost.append((c["date"], c.get("head"), "detail page no longer attests"))
+    return out, revived, lost
+
+
 def fetch_detail(url):
     """Detail page → {doors, show_time, age, status_text} or None."""
     h = _get(url)

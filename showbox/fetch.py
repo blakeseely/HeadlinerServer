@@ -15,9 +15,15 @@ if __name__ == "__main__":
     mine = [c for c in cards if (LABEL is None or (c.get("venue") or "").strip() == LABEL)]
     cache = os.path.join(HERE, "cache"); os.makedirs(cache, exist_ok=True)
     path = os.path.join(cache, "aeg.json")
-    prev = {}
+    prev_doc = {}
     if os.path.exists(path):
-        prev = json.load(open(path)).get("details", {})
+        prev_doc = json.load(open(path))
+    prev = prev_doc.get("details", {})
+    mine, revived, lost = aeg.revive_dropped(mine, prev_doc.get("cards", []))
+    for d_, h_ in revived:
+        print(f"  REVIVED (detail-page attested): {d_} {h_}")
+    for d_, h_, why in lost:
+        print(f"  dropped, confirmed: {d_} {h_} ({why})")
     details = {}
     todo = []
     for c in mine:
